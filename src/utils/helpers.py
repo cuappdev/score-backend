@@ -429,6 +429,7 @@ def is_game_active(game_data: Dict) -> bool:
             not game.get('IsComplete', False)
         )
 
+
 SCORING_KEYWORDS = [
     'GOAL', 'SCORE', 'TOUCHDOWN', 'FIELD GOAL', 'SHOT',
     'KILL', 'ACE', 'ATTACK', 'BLOCK', 'SERVICE', 'ERROR', 'HIT', 'SPIKE',
