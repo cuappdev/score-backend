@@ -10,7 +10,6 @@ class ArticleService:
         return ArticleRepository.find_by_id(article_id)
 
     @staticmethod
-    def get_articles(sports_type=None):
     def get_articles(sports_type=None, gender=None):
         """
         Retrieve all articles from the last 3 days, optionally filtered by
