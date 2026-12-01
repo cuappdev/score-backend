@@ -13,6 +13,20 @@ class YoutubeVideoRepository:
         return [YoutubeVideo.from_dict(video) for video in videos]
 
     @staticmethod
+    def find_filtered(sport=None, gender=None):
+        """
+        Retrieve YouTube videos, optionally narrowed by sport and gender.
+        """
+        collection = db["youtubevideo"]
+        query = {}
+        if sport:
+            query["sport"] = sport
+        if gender:
+            query["gender"] = gender
+        videos = collection.find(query)
+        return [YoutubeVideo.from_dict(video) for video in videos]
+
+    @staticmethod
     def find_by_id(video_id):
         """
         Retrieve a YouTube video by its ID.
@@ -20,6 +34,19 @@ class YoutubeVideoRepository:
         collection = db["youtubevideo"]
         video_data = collection.find_one({"_id": video_id})
         return YoutubeVideo.from_dict(video_data) if video_data else None
+
+    @staticmethod
+    def find_by_ids(video_ids):
+        """Retrieve videos by ID while preserving the requested order."""
+        if not video_ids:
+            return []
+
+        collection = db["youtubevideo"]
+        videos = {
+            video["_id"]: YoutubeVideo.from_dict(video)
+            for video in collection.find({"_id": {"$in": list(video_ids)}})
+        }
+        return [videos[video_id] for video_id in video_ids if video_id in videos]
 
     @staticmethod
     def insert(video):

@@ -103,6 +103,20 @@ class GameRepository:
         return Game.from_dict(game_data) if game_data else None
 
     @staticmethod
+    def find_by_event_id(event_id):
+        """
+        Retrieve a game by Sidearm's calendar event id.
+
+        This is the exact identifier for a game, so unlike the field-based
+        lookups it cannot confuse two games on the same day at the same venue.
+        """
+        if event_id is None:
+            return None
+        game_collection = db["game"]
+        game = game_collection.find_one({"event_id": event_id})
+        return Game.from_dict(game) if game else None
+
+    @staticmethod
     def find_by_key_fields(city, date, gender, location, opponent_id, sport, state):
         """
         Find games without time for duplicate games
@@ -221,7 +235,9 @@ class GameRepository:
         }
         
         if after_date:
-            query["utc_date"] = {"$gt": after_date}
+            query["utc_date"] = {
+                "$gt": after_date.isoformat() if hasattr(after_date, "isoformat") else after_date
+            }
         
         games = game_collection.find(query)
         return [Game.from_dict(game) for game in games]
@@ -246,17 +262,24 @@ class GameRepository:
         
         games = game_collection.find(query)
         return [Game.from_dict(game) for game in games]
-
+    
     @staticmethod
-    def find_by_ids(game_ids):
+    def find_by_location(onCampus):
         """
-        Fetch games from the MongoDB collection by a list of IDs.
+        Retrieve all games from the 'game' collection in MongoDB where
+        "onCampus" boolean indicates location is on campus (true) or 
+        off campus (false).
         """
-        if not game_ids:
-            return []
         game_collection = db["game"]
-        cursor = game_collection.find({"_id": {"$in": game_ids}})
-        return [Game.from_dict(g) for g in cursor]
+
+        if onCampus:
+            query = {"city": "Ithaca"}
+        else:
+            query = {"city": {"$ne": "Ithaca"}}
+
+        games = game_collection.find(query)
+
+        return [Game.from_dict(game) for game in games]
 
     @staticmethod
     def delete_games_by_ids(game_ids):

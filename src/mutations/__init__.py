@@ -6,5 +6,7 @@ from .login_user import LoginUser
 from .signup_user import SignupUser
 from .refresh_access_token import RefreshAccessToken
 from .logout_user import LogoutUser
-from .add_favorite_game import AddFavoriteGame
-from .remove_favorite_game import RemoveFavoriteGame
+from .delete_user import DeleteUser
+from .favorite_team_mutations import AddFavoriteTeam, RemoveFavoriteTeam
+from .bookmarked_highlight_mutations import AddBookmarkedHighlight, RemoveBookmarkedHighlight
+from .report import CreateReport, DeleteReport

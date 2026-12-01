@@ -1,5 +1,42 @@
-from graphene import ObjectType, Field, String, List, Int
-from datetime import datetime
+from graphene import ID, DateTime, ObjectType, Field, String, List, Int, Union
+
+from src.models.article import Article
+from src.models.youtube_video import YoutubeVideo
+
+
+class FavoriteTeamType(ObjectType):
+    """A Cornell team identified by its gender and sport."""
+
+    gender = String(required=True)
+    sport = String(required=True)
+
+
+class UserType(ObjectType):
+    """Public application-user fields returned after authentication."""
+
+    id = ID(required=True)
+    email = String()
+    name = String()
+    favorite_teams = List(FavoriteTeamType, required=True)
+    bookmarked_highlight_ids = List(String, required=True)
+
+    @staticmethod
+    def resolve_id(user, info):
+        return str(user.id)
+
+
+class ReportType(ObjectType):
+    """A user-submitted bug or data-quality report."""
+
+    id = String(required=True)
+    issue = String(required=True)
+    sport = String()
+    description = String()
+    created_at = DateTime(required=True)
+
+    def __init__(self, **kwargs):
+        for key, value in kwargs.items():
+            setattr(self, key, value)
 
 class TeamType(ObjectType):
     """
@@ -41,6 +78,7 @@ class BoxScoreEntryType(ObjectType):
     Represents an individual entry in the box score of a game.
 
     Attributes:
+        - `play_id`: Sidearm's stable id for the play, when it came from a live feed.
         - `team`: The team involved in the scoring event.
         - `period`: The period or inning of the event.
         - `time`: The time of the scoring event.
@@ -52,6 +90,7 @@ class BoxScoreEntryType(ObjectType):
         - `opp_score`: Opponent's score at the time of the event.
     """
     
+    play_id = String(required=False)
     team = String(required=False)
     period = String(required=False)
     time = String(required=False)
@@ -89,6 +128,10 @@ class GameType(ObjectType):
         - `box_score`: The box score of the game.
         - `score_breakdown`: The score breakdown of the game.
         - `ticket_link`: The ticket link of the game. (optional)
+        - `recap_link`: The recap article link. (optional)
+        - `recap_article_title`: The recap article title. (optional)
+        - `recap_article_image`: The recap article image. (optional)
+        - `recap_published_at`: The recap article publication date. (optional)
     """
 
     id = String(required=False)
@@ -106,8 +149,12 @@ class GameType(ObjectType):
     team = Field(TeamType, required=False)
     utc_date = String(required=False)
     ticket_link = String(required=False)
+    recap_link = String(required=False)
+    recap_article_title = String(required=False)
+    recap_article_image = String(required=False)
+    recap_published_at = String(required=False)
     def __init__(
-        self, id, city, date, gender, location, opponent_id, result, sport, state, time, box_score=None, score_breakdown=None, utc_date=None, ticket_link=None
+        self, id, city, date, gender, location, opponent_id, result, sport, state, time, box_score=None, score_breakdown=None, utc_date=None, ticket_link=None, recap_link=None, recap_article_title=None, recap_article_image=None, recap_published_at=None
     ):
         self.id = id    
         self.city = city
@@ -123,6 +170,10 @@ class GameType(ObjectType):
         self.score_breakdown = score_breakdown
         self.utc_date = utc_date
         self.ticket_link = ticket_link
+        self.recap_link = recap_link
+        self.recap_article_title = recap_article_title
+        self.recap_article_image = recap_article_image
+        self.recap_published_at = recap_published_at
     @staticmethod
     def team_to_team_type(team_obj):
         if team_obj is None:
@@ -156,7 +207,9 @@ class YoutubeVideoType(ObjectType):
         - url: The URL to the video.
         - published_at: The date and time the video was published.
         - duration: The duration of the video (optional).
-        - sportsType: The sport type extracted from the video title.
+        - sport: The sport the video covers (optional).
+        - gender: The team the video covers, "Mens" or "Womens" (optional).
+        - sportsType: Deprecated alias for sport.
     """
     id = String(required=False)
     title = String(required=True)
@@ -166,18 +219,36 @@ class YoutubeVideoType(ObjectType):
     url = String(required=True)
     published_at = String(required=True)
     duration = String(required=False)
+    sport = String(required=False)
+    gender = String(required=False)
     sportsType = String(required=False)
 
     def __init__(self, **kwargs):
         for key, value in kwargs.items():
             setattr(self, key, value)
 
-    def resolve_sportsType(video, info):
+    def resolve_sport(video, info):
         """
-        Resolver to extract sport type from the video title.
+        The stored sport, falling back to the title for videos saved before the
+        field existed.
         """
         from src.utils.helpers import extract_sport_from_title
-        return extract_sport_from_title(video.title)
+        return getattr(video, "sport", None) or extract_sport_from_title(video.title)
+
+    def resolve_gender(video, info):
+        """
+        The stored gender, falling back to the title for videos saved before the
+        field existed.
+        """
+        from src.utils.helpers import extract_gender_from_title
+        sport = YoutubeVideoType.resolve_sport(video, info)
+        return getattr(video, "gender", None) or extract_gender_from_title(video.title, sport)
+
+    def resolve_sportsType(video, info):
+        """
+        Deprecated: kept so existing clients keep working. Use `sport`.
+        """
+        return YoutubeVideoType.resolve_sport(video, info)
 
 class ArticleType(ObjectType):
     """
@@ -187,6 +258,7 @@ class ArticleType(ObjectType):
         - title: The title of the article
         - image: The filename of the article's main image
         - sports_type: The specific sport category
+        - gender: The team the article covers, "Mens" or "Womens" (optional)
         - published_at: The publication date
         - url: The URL to the full article
     """
@@ -194,9 +266,39 @@ class ArticleType(ObjectType):
     title = String(required=True)
     image = String()
     sports_type = String(required=True)
+    gender = String(required=False)
     published_at = String(required=True)
     url = String(required=True)
+
+    def resolve_gender(article, info):
+        """
+        The stored gender, falling back to the title for articles saved before
+        the field existed.
+        """
+        from src.utils.helpers import extract_gender_from_title
+        return getattr(article, "gender", None) or extract_gender_from_title(
+            article.title, getattr(article, "sports_type", None)
+        )
 
     def __init__(self, **kwargs):
         for key, value in kwargs.items():
             setattr(self, key, value)
+
+    @staticmethod
+    def resolve_id(article, info):
+        return str(article.id) if article.id is not None else None
+
+
+class HighlightType(Union):
+    """A bookmarked highlight, either a YouTube video or an article."""
+
+    class Meta:
+        types = (YoutubeVideoType, ArticleType)
+
+    @classmethod
+    def resolve_type(cls, instance, info):
+        if isinstance(instance, YoutubeVideo):
+            return YoutubeVideoType
+        if isinstance(instance, Article):
+            return ArticleType
+        return None

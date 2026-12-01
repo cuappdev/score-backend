@@ -62,6 +62,8 @@ def setup_database_indexes():
         game_collection.create_index([("sport", 1)], background=True)
         game_collection.create_index([("date", 1)], background=True)
         game_collection.create_index([("gender", 1)], background=True)
+        game_collection.create_index([("city", 1)], background=True)
+        game_collection.create_index([("event_id", 1)], unique=True, sparse=True, background=True)
 
         # Create compound indexes for common query combinations
         game_collection.create_index([("sport", 1), ("gender", 1)], background=True)
@@ -100,6 +102,27 @@ def setup_database_indexes():
 
         # JWT blocklist: fast lookup by jti
         db["token_blocklist"].create_index([("jti", 1)], background=True)
+        # Account deletion revokes all tokens for the deleted user.
+        db["token_blocklist"].create_index([("user_id", 1)], background=True)
+
+        # Reports are read newest-first and can optionally be associated with a
+        # sport. Reports are anonymous by design.
+        db["reports"].create_index([("created_at", -1)], background=True)
+        db["reports"].create_index([("sport", 1)], background=True)
+
+        # One application user may be linked to only one Firebase account.
+        try:
+            db["users"].create_index(
+                [("firebase_uid", 1)],
+                unique=True,
+                sparse=True,
+                background=True,
+            )
+        except (DuplicateKeyError, OperationFailure) as err:
+            raise RuntimeError(
+                "Cannot start: the unique users.firebase_uid index could not be "
+                "created. Reconcile duplicate Firebase UIDs first."
+            ) from err
 
         print("✅ MongoDB indexes created successfully")
     except Exception as e:
