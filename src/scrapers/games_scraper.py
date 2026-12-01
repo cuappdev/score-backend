@@ -329,9 +329,29 @@ def is_placeholder_game(game):
     team = TeamService.get_team_by_id(game.opponent_id)
     return bool(team and is_tournament_placeholder_team(team.name))
 
-def _detail_updates(game_data):
+def _has_live_detail(game):
+    """
+    True when a game's box score is being kept up to date by the live poller.
+
+    The schedule scrape runs every 12 hours and would otherwise replace a live
+    box score in the middle of a game. Scraped plays carry no play_id, so the
+    next live poll would have nothing to de-duplicate against and would append
+    every play of the game a second time.
+    """
+    if game is None:
+        return False
+    if game.is_live:
+        return True
+    return any(
+        play.get("play_id")
+        for play in (game.box_score or [])
+        if isinstance(play, dict)
+    )
+
+
+def _detail_updates(game_data, curr_game=None):
     updates = {}
-    if game_data.get("_box_score_scrape_succeeded", "box_score" in game_data):
+    if game_data.get("_box_score_scrape_succeeded", "box_score" in game_data) and not _has_live_detail(curr_game):
         updates["box_score"] = game_data.get("box_score")
         updates["score_breakdown"] = game_data.get("score_breakdown")
     if game_data.get("_recap_scrape_succeeded", "recap_link" in game_data):
@@ -343,13 +363,14 @@ def _detail_updates(game_data):
     return updates
 
 
-def build_game_updates(game_data, team, city, state, location, game_time, utc_date_str):
+def build_game_updates(game_data, team, city, state, location, game_time, utc_date_str, curr_game=None):
     """
     The fields we write on every match, however the game was found.
 
     _detail_updates only contributes box_score/score_breakdown and the recap
     fields when their scrape actually succeeded, so a failed scrape leaves the
-    stored values alone instead of overwriting them with None.
+    stored values alone instead of overwriting them with None. It also leaves
+    them alone while the live poller owns them, which is what curr_game is for.
     """
     return {
         "time": game_time,
@@ -362,7 +383,7 @@ def build_game_updates(game_data, team, city, state, location, game_time, utc_da
         "ticket_link": game_data["ticket_link"],
         # Stamp the id on rows that predate it, so the next run takes the fast path.
         "event_id": game_data.get("event_id"),
-        **_detail_updates(game_data),
+        **_detail_updates(game_data, curr_game),
     }
 
 
@@ -489,7 +510,7 @@ def process_game_data(game_data):
     curr_game = GameService.get_game_by_event_id(event_id) if event_id else None
 
     if curr_game:
-        updates = build_game_updates(game_data, team, city, state, location, game_time, utc_date_str)
+        updates = build_game_updates(game_data, team, city, state, location, game_time, utc_date_str, curr_game)
         current_team = TeamService.get_team_by_id(curr_game.opponent_id)
         if current_team and is_tournament_placeholder_team(current_team.name):
             if is_cornell_loss(game_data["result"]) and utc_date_obj:
@@ -557,7 +578,9 @@ def process_game_data(game_data):
             )
             return None
 
-    updates = build_game_updates(game_data, team, city, state, location, game_time, utc_date_str)
+    updates = build_game_updates(
+        game_data, team, city, state, location, game_time, utc_date_str, curr_game
+    )
 
     if curr_game:
         current_team = TeamService.get_team_by_id(curr_game.opponent_id)

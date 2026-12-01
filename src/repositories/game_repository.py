@@ -11,6 +11,52 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+def _is_placeholder(value):
+    """True for the values the feed uses before a venue is announced."""
+    from src.utils.helpers import PLACEHOLDER_VALUES
+
+    return str(value or "").strip().casefold() in PLACEHOLDER_VALUES
+
+
+def _simplify(value):
+    """Casefold and strip accents, so "Montreal" and "Montr\u00e9al" compare equal."""
+    import unicodedata
+
+    text = unicodedata.normalize("NFKD", str(value or ""))
+    return "".join(c for c in text if not unicodedata.combining(c)).strip().casefold()
+
+
+def _place_field_matches(stored, incoming, canonicalize=None):
+    """
+    Whether a stored field and the feed's value describe the same place.
+
+    A placeholder on either side matches anything. A row stored before the
+    venue was announced holds "TBA", and requiring it to match exactly is what
+    made the scraper miss its own row and store the game a second time once the
+    venue appeared.
+    """
+    if _is_placeholder(stored) or _is_placeholder(incoming):
+        return True
+    if canonicalize:
+        # Simplified afterwards too: normalize_state maps spellings ("Md." to
+        # "MD") but leaves accents alone, so "Quebec" and "Quebec" would differ.
+        return _simplify(canonicalize(stored)) == _simplify(canonicalize(incoming))
+    return _simplify(stored) == _simplify(incoming)
+
+
+def _same_place(game, city, state, location):
+    """Compare a stored document's city, state and location with the feed's."""
+    # Imported here because games_scraper reaches back into the service layer,
+    # so importing it at module scope would close an import cycle.
+    from src.scrapers.games_scraper import normalize_state
+
+    return (
+        _place_field_matches(game.get("city"), city)
+        and _place_field_matches(game.get("state"), state, canonicalize=normalize_state)
+        and _place_field_matches(game.get("location"), location)
+    )
+
+
 class GameRepository:
     @staticmethod
     def find_all(limit=100, offset=0):
@@ -119,22 +165,28 @@ class GameRepository:
     @staticmethod
     def find_by_key_fields(city, date, gender, location, opponent_id, sport, state):
         """
-        Find games without time for duplicate games
+        Find games without time for duplicate games.
+
+        Sport, gender, date and opponent are matched exactly. City, state and
+        location are compared loosely, because a stored row may predate the
+        venue being announced and still hold "TBA", and the old scraper wrote
+        states several ways ("Md." and "MD"). Matching those three exactly made
+        the scraper miss the row it had stored earlier and create a second one
+        for the same game.
         """
         game_collection = db["game"]
-        games = list(
-            game_collection.find(
+        games = [
+            game
+            for game in game_collection.find(
                 {
-                    "city": city,
                     "date": date,
                     "gender": gender,
-                    "location": location,
                     "opponent_id": opponent_id,
                     "sport": sport,
-                    "state": state,
                 }
             )
-        )
+            if _same_place(game, city, state, location)
+        ]
 
         if not games:
             return None
